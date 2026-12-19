@@ -1,3 +1,6 @@
+> **IN PROGRESS. USE AT YOUR OWN RISK.**
+> This project is unfinished and changes without notice.
+
 # MC Hub
 
 Master Control Hub. A persistent Claude Code chat companion built as a desktop app.

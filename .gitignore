@@ -9,3 +9,7 @@ dist
 .electron-vite
 *.backup.*
 archive/
+.env.*
+!.env.example
+.venv/
+venv/
