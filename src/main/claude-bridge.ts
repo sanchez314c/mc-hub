@@ -12,7 +12,8 @@
  * inherits all of it for free by routing through this subprocess.
  */
 
-import { spawn, ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 
 export type BridgeStatus = 'idle' | 'running' | 'error';
@@ -42,6 +43,8 @@ export type BridgeEvent =
   | { kind: 'assistant-start'; messageId: string }
   | { kind: 'text-delta'; messageId: string; index: number; text: string }
   | { kind: 'text-complete'; messageId: string; index: number; text: string }
+  | { kind: 'thinking-delta'; messageId: string; index: number; text: string }
+  | { kind: 'thinking-complete'; messageId: string; index: number; text: string; signature?: string }
   | { kind: 'tool-use'; messageId: string; toolUseId: string; name: string; input: unknown }
   | { kind: 'tool-result'; toolUseId: string; content: unknown; isError: boolean }
   | { kind: 'result'; result: string; costUsd?: number; durationMs?: number; isError: boolean }
@@ -155,12 +158,16 @@ export class ClaudeBridge extends EventEmitter {
       });
 
       this.proc.on('close', (code) => {
-        // Flush any trailing buffered line.
+        // Flush any trailing buffered stdout line.
         if (this.stdoutBuf.trim()) {
           const ev = this.parseLine(this.stdoutBuf.trim());
           if (ev?.kind === 'result') {
             finalResult = (ev as { result: string }).result;
           }
+        }
+        // Flush any trailing buffered stderr line.
+        if (this.stderrBuf.trim()) {
+          this.emitEvent({ kind: 'stderr', line: this.stderrBuf.trim() });
         }
         this.stdoutBuf = '';
         this.stderrBuf = '';
@@ -175,11 +182,24 @@ export class ClaudeBridge extends EventEmitter {
   /**
    * Kill the current subprocess if one is running. Used when the user wants
    * to interrupt a long-running turn.
+   *
+   * Sends SIGTERM first; escalates to SIGKILL after 5 s if the process has
+   * not exited, preventing zombie processes.
    */
   abort(): void {
-    if (this.proc) {
-      this.proc.kill('SIGTERM');
-    }
+    if (!this.proc) return;
+    const proc = this.proc;
+    proc.kill('SIGTERM');
+    const escalate = setTimeout(() => {
+      // If still alive after 5 s, force-kill.
+      try {
+        proc.kill('SIGKILL');
+      } catch {
+        // Process may already be gone — ignore.
+      }
+    }, 5000);
+    // Clear the escalation timer if the process exits on its own.
+    proc.once('close', () => clearTimeout(escalate));
   }
 
   /**
@@ -240,6 +260,12 @@ export class ClaudeBridge extends EventEmitter {
             const text = (block.text as string) || '';
             if (text) {
               this.emitEvent({ kind: 'text-complete', messageId, index, text });
+            }
+          } else if (blockType === 'thinking') {
+            const text = (block.thinking as string) || '';
+            const signature = (block.signature as string) || undefined;
+            if (text) {
+              this.emitEvent({ kind: 'thinking-complete', messageId, index, text, signature });
             }
           } else if (blockType === 'tool_use') {
             const toolUseId = (block.id as string) || '';
@@ -320,6 +346,26 @@ export class ClaudeBridge extends EventEmitter {
           this.emitEvent(delta);
           return delta;
         }
+
+        // thinking_delta — append to the current streaming thinking block.
+        if (event.type === 'content_block_delta' && event.delta?.type === 'thinking_delta') {
+          const msgId = this.currentMessageId;
+          if (!msgId) return null;
+          const index = event.index ?? 0;
+          const text = (event.delta.thinking as string) || '';
+          if (!text) return null;
+          const delta: BridgeEvent = {
+            kind: 'thinking-delta',
+            messageId: msgId,
+            index,
+            text
+          };
+          this.emitEvent(delta);
+          return delta;
+        }
+
+        // signature_delta — intentionally ignored (internal verification
+        // data, not meaningful to show to the user).
 
         // content_block_start for tool_use — we COULD emit a placeholder
         // here, but the tool input streams in via input_json_delta and is

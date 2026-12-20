@@ -25,7 +25,13 @@ export interface ChatToolBlock {
   call: ChatToolCall;
 }
 
-export type ChatBlock = ChatTextBlock | ChatToolBlock;
+export interface ChatThinkingBlock {
+  type: 'thinking';
+  text: string;
+  signature?: string;
+}
+
+export type ChatBlock = ChatTextBlock | ChatToolBlock | ChatThinkingBlock;
 
 export interface ChatMessage {
   id: string;

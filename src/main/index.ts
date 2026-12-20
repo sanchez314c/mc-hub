@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { ClaudeBridge } from './claude-bridge.js';
 import { SessionStore } from './session-store.js';
 import { registerIpcHandlers } from './ipc-handlers.js';
+import { registerSystemIpc } from './system-ipc.js';
 
 // Electron on Linux needs --no-sandbox unless kernel.unprivileged_userns_clone
 // is enabled. We set it via commandLine so the user doesn't have to pass it.
@@ -55,6 +56,7 @@ app.whenReady().then(() => {
   const store = new SessionStore();
   const bridge = new ClaudeBridge();
   registerIpcHandlers(store, bridge);
+  registerSystemIpc();
 
   createWindow();
 

@@ -16,6 +16,8 @@ type BridgeEvent =
   | { kind: 'assistant-start'; messageId: string }
   | { kind: 'text-delta'; messageId: string; index: number; text: string }
   | { kind: 'text-complete'; messageId: string; index: number; text: string }
+  | { kind: 'thinking-delta'; messageId: string; index: number; text: string }
+  | { kind: 'thinking-complete'; messageId: string; index: number; text: string; signature?: string }
   | { kind: 'tool-use'; messageId: string; toolUseId: string; name: string; input: unknown }
   | { kind: 'tool-result'; toolUseId: string; content: unknown; isError: boolean }
   | { kind: 'result'; result: string; costUsd?: number; durationMs?: number; isError: boolean }
@@ -149,6 +151,83 @@ export function useClaudeStream() {
           break;
         }
 
+        case 'thinking-delta': {
+          const msgId = currentMsgIdRef.current || event.messageId;
+          setMessages((prev) => {
+            const idx = prev.findIndex((m) => m.id === msgId);
+            const blocks = idx >= 0 ? [...prev[idx].blocks] : [];
+            // Find the latest thinking block and append, or create one.
+            let thinkIdx = -1;
+            for (let i = blocks.length - 1; i >= 0; i--) {
+              if (blocks[i].type === 'thinking') {
+                thinkIdx = i;
+                break;
+              }
+              // If a non-thinking block follows, we're past this thinking run
+              if (blocks[i].type !== 'thinking') break;
+            }
+            if (thinkIdx === -1) {
+              blocks.push({ type: 'thinking', text: event.text });
+            } else {
+              const existing = blocks[thinkIdx];
+              if (existing.type === 'thinking') {
+                blocks[thinkIdx] = {
+                  type: 'thinking',
+                  text: existing.text + event.text,
+                  signature: existing.signature
+                };
+              }
+            }
+            if (idx < 0) {
+              return [
+                ...prev,
+                { ...newAssistantMessage(msgId), blocks, streaming: true }
+              ];
+            }
+            const next = [...prev];
+            next[idx] = { ...prev[idx], blocks, streaming: true };
+            return next;
+          });
+          break;
+        }
+
+        case 'thinking-complete': {
+          const msgId = currentMsgIdRef.current || event.messageId;
+          setMessages((prev) => {
+            const idx = prev.findIndex((m) => m.id === msgId);
+            if (idx < 0) {
+              return [
+                ...prev,
+                {
+                  ...newAssistantMessage(msgId),
+                  blocks: [{ type: 'thinking', text: event.text, signature: event.signature }],
+                  streaming: true
+                }
+              ];
+            }
+            const blocks = [...prev[idx].blocks];
+            let thinkIdx = -1;
+            for (let i = blocks.length - 1; i >= 0; i--) {
+              if (blocks[i].type === 'thinking') {
+                thinkIdx = i;
+                break;
+              }
+            }
+            if (thinkIdx === -1) {
+              blocks.push({ type: 'thinking', text: event.text, signature: event.signature });
+            } else {
+              const existing = blocks[thinkIdx];
+              if (existing.type === 'thinking' && existing.text.length < event.text.length) {
+                blocks[thinkIdx] = { type: 'thinking', text: event.text, signature: event.signature };
+              }
+            }
+            const next = [...prev];
+            next[idx] = { ...prev[idx], blocks };
+            return next;
+          });
+          break;
+        }
+
         case 'tool-use': {
           const msgId = currentMsgIdRef.current || event.messageId;
           toolUseOwnerRef.current.set(event.toolUseId, msgId);
@@ -273,6 +352,11 @@ export function useClaudeStream() {
   const clear = useCallback(() => {
     setMessages([]);
     setError(null);
+    setStatus('idle');
+    // Reset refs so stale tool-use IDs from the previous session don't bleed
+    // into the next one after a session reset.
+    currentMsgIdRef.current = null;
+    toolUseOwnerRef.current.clear();
   }, []);
 
   return { messages, status, error, send, abort, clear };

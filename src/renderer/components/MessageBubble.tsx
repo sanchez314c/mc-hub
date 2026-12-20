@@ -1,6 +1,7 @@
 import React from 'react';
 import type { ChatMessage } from '../types';
 import { ToolCallCard } from './ToolCallCard';
+import { ThinkingBlock } from './ThinkingBlock';
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -96,6 +97,15 @@ export function MessageBubble({ message }: MessageBubbleProps) {
             }
             if (block.type === 'tool') {
               return <ToolCallCard key={block.call.id || i} call={block.call} />;
+            }
+            if (block.type === 'thinking') {
+              return (
+                <ThinkingBlock
+                  key={i}
+                  text={block.text}
+                  streaming={message.streaming}
+                />
+              );
             }
             return null;
           })}
